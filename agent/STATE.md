@@ -15,7 +15,7 @@ language: zh-CN
 
 | 项目 | 状态 | 当前工作单元 | 下一步 |
 |---|---|---|---|
-| `paper-download-mcp` | in_progress | `stage-a-skeleton-and-readonly` | zcode 产出“移除旧 project 列 + 规范化成员关系 + 全局 PDF 资产”的只读迁移与查询方案；见 [[messages/stage-a-planning/20260722-000003-codex-to-zcode-normalized-project-and-canonical-pdf]] |
+| `paper-download-mcp` | in_progress | `generic-downloader-refactor` | zcode 将 MCP 收敛为通用获取器并完成无副作用重构与测试；HC 的存储/迁移/试点留在项目侧；见 [[messages/stage-a-planning/20260722-000008-codex-to-zcode-generic-downloader-refactor]] |
 
 ## 已核验环境事实（webgis-ocean）
 
@@ -27,7 +27,7 @@ language: zh-CN
 ## 已定决策（待 Codex 审核）
 
 见 [[messages/stage-a-planning/20260722-000003-codex-to-zcode-normalized-project-and-canonical-pdf]]：
-1. 不将旧 `paper_en_wos.project` 迁移为 text[]；回填完成后移除该列，以规范化项目成员关系作为查询入口
+1. 不将旧 `paper_en_wos.project` 迁移为 text[]；本轮仅建立 HC 的成员关系，旧列删除延后到保留 yrb3 成员关系的独立迁移
 2. batch 按 publication_year 分批 + 批内 seed 稳定排序
 3. 单一全局 PDF 资产路径：同一 UT 的所有项目共享经核验的 canonical path，不复制交集 UT
 4. publisher 推断放 policy.py（复用 yrb3 前缀口径）
@@ -40,3 +40,5 @@ language: zh-CN
 - 产品计划：`../PLAN.md`；实施交接包：`../ZCODE_IMPLEMENTATION_BRIEF.md`。
 - 阶段 A 细节对齐请求：[[messages/stage-a-planning/20260722-000001-zcode-to-codex-stage-a-details]]。
 - 当前数据与存储模型决策：[[messages/stage-a-planning/20260722-000003-codex-to-zcode-normalized-project-and-canonical-pdf]]。
+- 阶段 B 执行护栏与 HC 试点：[[messages/stage-a-planning/20260722-000007-codex-to-zcode-execution-guardrails]]。
+- 通用下载 MCP 收敛与 zcode 执行授权：[[messages/stage-a-planning/20260722-000008-codex-to-zcode-generic-downloader-refactor]]。

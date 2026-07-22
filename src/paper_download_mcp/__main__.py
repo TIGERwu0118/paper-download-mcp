@@ -1,4 +1,4 @@
-"""CLI entry point: run the MCP server over stdio (default)."""
+"""CLI entry: run the MCP server over stdio (default)."""
 from __future__ import annotations
 
 import sys

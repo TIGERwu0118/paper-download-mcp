@@ -1,70 +1,57 @@
 # paper-download-mcp
 
-面向研究项目的论文下载编排 MCP：从 PostgreSQL 的 WoS 元数据出发，审计项目、规划下载批次、计算 canonical PDF 路径。当前为**阶段 A：只读骨架**，下载与数据库写入尚未实现。
+通用论文获取器 MCP：按 DOI/UT 标识探测 provider、下载到短生命周期暂存区、核验 PDF、清理。**不**连接 PostgreSQL，**不**接收 project/output_dir/year/publisher/filename，**不**管理最终存储——这些是调用项目（如 HC 集成侧）的职责。
 
-## 阶段 A 能力（只读）
+## 架构（2026-07-22 收敛）
+
+```
+MCP (通用获取器)                    HC 集成侧 (项目逻辑)
+  health                              候选 SQL / 成员对账
+  list_providers                      15 篇停止条件
+  probe(identifier, hint?)            canonical NAS 落盘
+  fetch(identifier, hint?) → artifact 资产表 / 尝试审计
+  verify_artifact(id)                 download_status 状态机
+  discard_artifact(id)
+```
+
+## 工具（6 个）
 
 | 工具 | 说明 |
 |---|---|
-| `paper_download_health` | 版本、配置标志、保护状态（不回显凭据） |
-| `paper_download_describe_protocol` | 已实现 / 未实现接口清单 |
-| `paper_download_plan_output_path` | 计算 canonical 路径 `<output_dir>/<year>/<publisher>/WOS_<ut>.pdf` |
-| `paper_download_audit_project` | 只读审计：总数/DOI/OA/年份/出版商/状态分布 |
-| `paper_download_plan_batch` | 按年分批 + OA 优先 + seed 稳定排序 + dry-run |
+| `paper_download_health` | 版本/暂存目录/provider 可用性（不回显 key） |
+| `paper_download_list_providers` | 列出 provider 及状态 |
+| `paper_download_probe` | 探测 provider 能否获取某标识 |
+| `paper_download_fetch` | 下载到暂存区，返回 artifact_id（不收 project/output_dir 等） |
+| `paper_download_verify_artifact` | 核验暂存 PDF（存在/页数/哈希/大小） |
+| `paper_download_discard_artifact` | 清理暂存 artifact |
 
-**未实现**（阶段 B/C）：claim_tasks / record_attempt / run_worker / retry_failed / plan_reuse / finalize_reuse / verify_pdf。
+`fetch` 返回：`artifact_id / temp_path / 来源 / 字节数 / SHA-256 / 页数 / 状态 / 失败分类`。
 
-## 数据模型（目标，见 docs/schema.md）
+## Providers
 
-UT 寻址 + 物理去重：一个 UT 只存一份 PDF，多项目共享同一 canonical 路径。
+| Provider | 状态 | 说明 |
+|---|---|---|
+| `fake` | ✅ | 测试用，合成 PDF，无网络 |
+| `elsevier` | 占位 | Article Retrieval API；真实请求待 owner 授权 + key 文件 |
 
-```
-projects              项目字典（slug 主键）
-paper_en_wos          全局 WoS 元数据（UT 主键，不含 project）
-paper_en_wos_projects (project_id, UT) 成员关系 + 项目级任务状态
-paper_pdf_assets      UT -> canonical_path / 页数 / 哈希（全局唯一）
-paper_download_attempts 逐次尝试审计
-```
-
-阶段 A 用 `LegacyPgPaperRepository` 读当前标量 `project` 列；阶段 B 迁移后切 `PgPaperRepository`（成员表）。
+Elsevier key 只经 `PAPER_DOWNLOAD_ELSEVIER_API_KEY_FILE` 指向的 mode 0600 文件进入，不进工具参数/日志/消息。
 
 ## 安装与运行
 
 ```bash
-# 解释器（固定）
+# 固定解释器
 /home/wst/miniconda3/envs/webgis-ocean/bin/python
 
-# 安装（开发模式）
 cd paper-download-mcp
-/home/wst/miniconda3/envs/webgis-ocean/bin/python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev]"
 
-# 跑测试（无网络无 DB）
-python -m pytest tests/ -v
+# 测试（无网络无 DB 无 secret）
+python -m pytest tests -v
 
-# 启动 MCP（stdio）
-paper-download-mcp            # 或 python -m paper_download_mcp
+# 启动 MCP (stdio)
+paper-download-mcp   # 或 python -m paper_download_mcp
 ```
 
-## 使用示例
+## HC 集成侧
 
-```bash
-# HC 只读审计
-python -c "
-from paper_download_mcp.repository import LegacyPgPaperRepository
-a = LegacyPgPaperRepository().audit_project('heat_environment')
-print(a.total, a.with_doi, a.with_oa)
-"
-# 预期：24943 23843 11845
-
-# 15 篇 OA dry-run
-python -c "
-from paper_download_mcp.repository import LegacyPgPaperRepository
-from paper_download_mcp.planner import plan_batch
-p = plan_batch(LegacyPgPaperRepository(),'heat_environment','/mnt/nas/store',year=2025,limit=15,seed='trial')
-print(p.total_candidates, p.excluded)
-"
-```
-
-## 边界
-
-阶段 A **不**执行：PG DDL/DML、NAS 复制/移动、论文下载、WebVPN/Tor/代理/Sci-Hub。
+`/home/wst/projects/heat_environment_city/paper_download/hc_integration/`：候选 SQL、canonical 落盘策略、编排循环（待实现）、资产表/审计。

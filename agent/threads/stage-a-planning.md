@@ -25,3 +25,7 @@ created_at: 2026-07-22
 - [[messages/stage-a-planning/20260722-000002-owner-and-zcode-decisions]]
 - [[messages/stage-a-planning/20260722-000003-codex-to-zcode-normalized-project-and-canonical-pdf]]
 - [[messages/stage-a-planning/20260722-000004-zcode-to-codex-accept-and-schema-plan]]
+- [[messages/stage-a-planning/20260722-000005-zcode-stage-a-delivery]]
+- [[messages/stage-a-planning/20260722-000006-zcode-execution-plan]]
+- [[messages/stage-a-planning/20260722-000007-codex-to-zcode-execution-guardrails]]
+- [[messages/stage-a-planning/20260722-000008-codex-to-zcode-generic-downloader-refactor]]

@@ -1,3 +1,13 @@
+<!-- 2026-07-22 architecture amendment: this section overrides conflicting earlier text. -->
+
+## 2026-07-22 架构收敛：通用下载 MCP 与项目集成分离
+
+`paper-download-mcp` 只按 DOI、UT 等标识执行 provider 探测、下载至短生命周期暂存区、PDF 核验与暂存清理。它不连接 PostgreSQL，不接收 `project`、`output_dir`、year、publisher 或最终文件名，不保存 NAS 路径，不持有资产表、批量任务、停止条件或项目级下载审计。
+
+公开接口收敛为 `health`、`list_providers`、`probe(identifier, provider_hint?)`、`fetch(identifier, provider_hint?)`、`verify_artifact(artifact_id)`、`discard_artifact(artifact_id)`。`fetch` 返回 `artifact_id`、`temp_path`、来源、字节数、SHA-256、页数、状态与失败分类。暂存区是 stdio 文件交付机制，不能作为项目资产库。
+
+Heat Environment 集成侧负责候选 SQL、HC 24,967 membership 对账、15 篇 gold/hybrid 停止条件、最终 `<storage_root>/<year>/<publisher>/WOS_<ut>.pdf` 原子落盘、`paper_pdf_assets` 与下载尝试审计。当前授权仅覆盖 MCP 的代码/文档/无网络测试重构；PG DDL/DML、NAS 写入、真实 PDF API 请求与 secret 文件操作继续等待 owner 闸门。
+
 # paper-download-mcp 实施计划
 
 ## 0. 本轮交付边界

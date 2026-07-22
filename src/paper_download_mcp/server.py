@@ -1,8 +1,10 @@
-"""MCP server exposing paper-download planning tools.
+"""Generic paper fetcher MCP server.
 
-Stage A ships five read-only tools. Write/network tools (claim_tasks,
-record_attempt, run_worker, finalize_reuse) are described by
-describe_protocol but not implemented.
+Six tools, no project/PG/NAS coupling:
+  health, list_providers, probe, fetch, verify_artifact, discard_artifact.
+
+The MCP downloads to a short-lived staging area and returns artifact metadata.
+Moving artifacts to final storage is the caller's responsibility.
 """
 from __future__ import annotations
 
@@ -11,163 +13,180 @@ import os
 
 from mcp.server.fastmcp import FastMCP
 
-from .config import Config, is_absolute_output_dir
-from .models import ToolDescription
-from .planner import plan_batch
-from .policy import infer_publisher, plan_output_path
-from .repository import LegacyPgPaperRepository, PaperRepository
+from .adapters.base import Provider
+from .adapters.elsevier import ElsevierProvider
+from .adapters.fake import FakeProvider
+from .config import Config
+from .models import FailClass, HealthInfo, ProviderInfo
+from .staging import Staging
 
 mcp_app = FastMCP(
     name="paper-download-mcp",
     instructions=(
-        "Paper download orchestration: audit WoS projects, plan download "
-        "batches, and compute canonical PDF paths from PostgreSQL. Stage A: "
-        "read-only planning only; downloads and DB writes are not available."
+        "Generic paper fetcher: probe providers, fetch a paper by DOI/UT into a "
+        "short-lived staging area, verify the PDF, and discard. No project, "
+        "PostgreSQL, NAS, or final-path handling lives here."
     ),
 )
 
-_IMPLEMENTED = [
-    ToolDescription(name="paper_download_health", available=True),
-    ToolDescription(name="paper_download_describe_protocol", available=True),
-    ToolDescription(name="paper_download_plan_output_path", available=True),
-    ToolDescription(name="paper_download_audit_project", available=True),
-    ToolDescription(name="paper_download_plan_batch", available=True),
-]
-_NOT_IMPLEMENTED = [
-    ToolDescription(name="paper_download_claim_tasks", available=False, note="stage B"),
-    ToolDescription(name="paper_download_record_attempt", available=False, note="stage B"),
-    ToolDescription(name="paper_download_run_worker", available=False, note="stage B"),
-    ToolDescription(name="paper_download_plan_reuse", available=False, note="stage C"),
-    ToolDescription(name="paper_download_finalize_reuse", available=False, note="stage C"),
-    ToolDescription(name="paper_download_retry_failed", available=False, note="stage B"),
-    ToolDescription(name="paper_download_verify_pdf", available=False, note="stage C"),
-]
+# Staging and providers persist across tool calls within one server process.
+_cfg: Config | None = None
+_staging: Staging | None = None
 
 
-def _default_repo() -> PaperRepository:
-    """Pick the repository for live audits.
+def _config() -> Config:
+    global _cfg
+    if _cfg is None:
+        _cfg = Config.from_env()
+    return _cfg
 
-    Stage A uses the legacy adapter (reads scalar project column). After the
-    stage-B migration this switches to the normalized PgPaperRepository.
-    """
-    # Explicit override for tests/dev.
-    mode = os.environ.get("PAPER_DOWNLOAD_REPO", "legacy")
-    if mode == "normalized":
-        from .repository import PgPaperRepository
-        return PgPaperRepository()
-    return LegacyPgPaperRepository()
+
+def _staging_instance() -> Staging:
+    global _staging
+    if _staging is None:
+        _staging = Staging(_config().staging_dir)
+    return _staging
+
+
+def _build_providers(cfg: Config) -> list[Provider]:
+    providers: list[Provider] = [FakeProvider()]
+    if cfg.elsevier_enabled:
+        providers.append(ElsevierProvider(cfg.elsevier_api_key, enabled=True))
+    return providers
+
+
+def _find_provider(providers: list[Provider], identifier: str, hint: str | None):
+    # A hint is a hard constraint: if given, only that provider is considered.
+    if hint:
+        for p in providers:
+            if p.name == hint:
+                return p
+        return None  # explicit hint that matches nothing -> no provider
+    for p in providers:
+        if p.probe(identifier):
+            return p
+    return None
 
 
 @mcp_app.tool()
 def paper_download_health() -> str:
-    """Report server version, config flags, and protection state.
+    """Report version, staging dir, provider availability.
 
-    Returns JSON. Never prints DSN, tokens, or credentials.
+    Never prints API keys or credentials.
     """
-    cfg = Config.from_env()
-    info = {
-        "version": cfg.version,
-        "plan_only": cfg.plan_only,
-        "dsn_configured": cfg.dsn_configured,
-        "webvpn_enabled": cfg.webvpn_enabled,
-        "scihub_enabled": cfg.scihub_enabled,
-        "tor_enabled": cfg.tor_enabled,
-        "status": "ok" if cfg.plan_only else "plan-only-off",
-    }
-    return json.dumps(info, ensure_ascii=False)
+    cfg = _config()
+    providers = _build_providers(cfg)
+    info = HealthInfo(
+        version=cfg.version,
+        staging_dir=cfg.staging_dir,
+        elsevier_key_configured=cfg.elsevier_key_configured,
+        providers=[ProviderInfo(name=p.name, available=p.available()) for p in providers],
+    )
+    return info.model_dump_json()
 
 
 @mcp_app.tool()
-def paper_download_describe_protocol() -> str:
-    """List implemented and not-yet-implemented tools."""
+def paper_download_list_providers() -> str:
+    """List available download providers and their status."""
+    cfg = _config()
+    providers = _build_providers(cfg)
+    return json.dumps(
+        {"providers": [{"name": p.name, "available": p.available()} for p in providers]},
+        ensure_ascii=False,
+    )
+
+
+@mcp_app.tool()
+def paper_download_probe(identifier: str, provider_hint: str | None = None) -> str:
+    """Probe whether a provider can likely fetch the given identifier.
+
+    Args:
+        identifier: DOI (e.g. 10.1016/j.x) or UT.
+        provider_hint: If given, only this provider is considered.
+    """
+    cfg = _config()
+    providers = _build_providers(cfg)
+    p = _find_provider(providers, identifier, provider_hint)
+    if p is None:
+        return json.dumps(
+            {"identifier": identifier, "provider": None, "fetchable": False,
+             "detail": "no provider matched"},
+            ensure_ascii=False,
+        )
+    return json.dumps(
+        {"identifier": identifier, "provider": p.name, "fetchable": p.probe(identifier)},
+        ensure_ascii=False,
+    )
+
+
+@mcp_app.tool()
+def paper_download_fetch(identifier: str, provider_hint: str | None = None) -> str:
+    """Fetch a paper into the staging area; return artifact metadata.
+
+    Does NOT accept project, output_dir, year, publisher, or final filename.
+    The caller moves the verified artifact to final storage.
+
+    Args:
+        identifier: DOI or UT.
+        provider_hint: Preferred provider name (hard constraint if given).
+    """
+    cfg = _config()
+    providers = _build_providers(cfg)
+    staging = _staging_instance()
+    p = _find_provider(providers, identifier, provider_hint)
+    if p is None:
+        art = staging.record_failure(
+            identifier, provider_hint or "none",
+            FailClass.PROVIDER_UNAVAILABLE, "no provider matched",
+        )
+        return art.model_dump_json()
+    try:
+        outcome = p.fetch(identifier)
+    except NotImplementedError as e:
+        art = staging.record_failure(identifier, p.name, FailClass.PROVIDER_UNAVAILABLE, str(e))
+        return art.model_dump_json()
+    except Exception as e:  # noqa: BLE001
+        art = staging.record_failure(identifier, p.name, FailClass.UNKNOWN, f"{type(e).__name__}: {e}")
+        return art.model_dump_json()
+    if outcome.success:
+        art = staging.record_success(identifier, p.name, outcome.source, outcome.temp_path)
+    else:
+        art = staging.record_failure(
+            identifier, p.name, outcome.fail_class or FailClass.UNKNOWN, outcome.detail
+        )
+    return art.model_dump_json()
+
+
+@mcp_app.tool()
+def paper_download_verify_artifact(artifact_id: str) -> str:
+    """Verify a staged artifact: existence, PDF validity, page count, hash."""
+    staging = _staging_instance()
+    art = staging.get(artifact_id)
+    if art is None:
+        return json.dumps(
+            {"artifact_id": artifact_id, "valid": False, "detail": "not found"},
+            ensure_ascii=False,
+        )
+    exists = bool(art.temp_path) and os.path.exists(art.temp_path)
+    is_pdf = exists and art.temp_path.endswith(".pdf")
+    valid = exists and is_pdf and (art.page_count or 0) > 0
     return json.dumps(
         {
-            "implemented": [t.model_dump() for t in _IMPLEMENTED],
-            "not_implemented": [t.model_dump() for t in _NOT_IMPLEMENTED],
-            "note": "Network downloads, DB writes, and NAS copies are not available in stage A.",
+            "artifact_id": artifact_id,
+            "exists": exists,
+            "is_pdf": is_pdf,
+            "page_count": art.page_count,
+            "byte_size": art.byte_size if exists else None,
+            "sha256": art.sha256,
+            "valid": valid,
         },
         ensure_ascii=False,
     )
 
 
 @mcp_app.tool()
-def paper_download_plan_output_path(
-    output_dir: str,
-    ut: str,
-    publication_year: int | None = None,
-    publisher: str | None = None,
-    doi: str | None = None,
-) -> str:
-    """Compute the canonical PDF path for a UT.
-
-    Layout: <output_dir>/<year>/<publisher>/WOS_<ut>.pdf
-    If publisher is omitted but doi is given, the publisher is inferred from the
-    DOI prefix. No directories or files are created.
-
-    Args:
-        output_dir: Absolute path to the storage root.
-        ut: WoS unique ID (e.g. WOS:000123456700001).
-        publication_year: Publication year; unknown-year bucket if absent.
-        publisher: Publisher directory name; inferred from doi if absent.
-        doi: DOI used to infer publisher when publisher is omitted.
-    """
-    if not is_absolute_output_dir(output_dir):
-        return json.dumps({"error": "output_dir must be a non-empty absolute path without '..'"})
-    resolved_publisher = publisher or infer_publisher(doi)
-    path = plan_output_path(output_dir, publication_year, resolved_publisher, ut)
-    return json.dumps(
-        {
-            "output_dir": output_dir,
-            "relative_path": os.path.relpath(path, output_dir),
-            "absolute_path": path,
-        },
-        ensure_ascii=False,
-    )
-
-
-@mcp_app.tool()
-def paper_download_audit_project(project_id: str) -> str:
-    """Read-only audit of a project's metadata distribution.
-
-    Returns total count, DOI/OA coverage, and year/publisher/status breakdowns.
-    Uses the legacy adapter in stage A (scalar project column).
-
-    Args:
-        project_id: Project slug, e.g. heat_environment.
-    """
-    repo = _default_repo()
-    audit = repo.audit_project(project_id)
-    return audit.model_dump_json()
-
-
-@mcp_app.tool()
-def paper_download_plan_batch(
-    project_id: str,
-    output_dir: str,
-    year: int | None = None,
-    limit: int = 20,
-    seed: str = "default",
-    dry_run: bool = True,
-) -> str:
-    """Plan a download batch (read-only; dry_run defaults to True).
-
-    Orders pending candidates by OA first, then DOI presence, applies a
-    deterministic seed shuffle, and attaches target paths + suggested channels.
-    Same seed + snapshot yields the same candidate order.
-
-    Args:
-        project_id: Project slug.
-        output_dir: Absolute storage root for canonical paths.
-        year: Restrict to a publication year; None groups by year.
-        limit: Max candidates returned.
-        seed: Reproducibility seed for the shuffle.
-        dry_run: Must be True in stage A (no write side effects exist yet).
-    """
-    if not is_absolute_output_dir(output_dir):
-        return json.dumps({"error": "output_dir must be a non-empty absolute path without '..'"})
-    repo = _default_repo()
-    plan = plan_batch(
-        repo, project_id, output_dir,
-        year=year, limit=limit, seed=seed, dry_run=dry_run,
-    )
-    return plan.model_dump_json()
+def paper_download_discard_artifact(artifact_id: str) -> str:
+    """Remove a staged artifact from the staging area."""
+    staging = _staging_instance()
+    ok = staging.discard(artifact_id)
+    return json.dumps({"artifact_id": artifact_id, "discarded": ok}, ensure_ascii=False)

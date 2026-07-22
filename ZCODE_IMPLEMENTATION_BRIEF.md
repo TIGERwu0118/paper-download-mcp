@@ -1,3 +1,13 @@
+<!-- 2026-07-22 active handoff override -->
+
+## 当前执行范围：通用获取器重构
+
+zcode 现可重构 `paper-download-mcp` 为通用下载器：去除 PostgreSQL、项目审计、批次规划、`plan_output_path` 和最终存储职责；实现 provider 探测、短生命周期 artifact 交付、核验和清理，并以 Fake provider 覆盖测试。固定解释器为 `/home/wst/miniconda3/envs/webgis-ocean/bin/python`；须完成 editable install、pytest 与 MCP stdio 握手。
+
+Elsevier key 只经 `PAPER_DOWNLOAD_ELSEVIER_API_KEY_FILE` 和 mode `0600` 的 owner 私有文件进入启动包装器，绝不进入工具参数、日志或协作消息。此阶段不访问 PostgreSQL、NAS、外网或 key 文件。
+
+HC 项目侧后续负责 24,967 membership、15 篇停止条件、canonical 路径、资产表与审计。其写入与真实下载必须逐闸门获得 owner 确认。
+
 # 给 zcode 的实施交接包
 
 ## 任务目标

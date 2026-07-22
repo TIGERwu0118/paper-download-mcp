@@ -16,6 +16,10 @@ from mcp.server.fastmcp import FastMCP
 from .adapters.base import Provider
 from .adapters.elsevier import ElsevierProvider
 from .adapters.fake import FakeProvider
+from .adapters.oa_publishers import (
+    MDPIProvider, FrontiersProvider, PLOSProvider, CopernicusProvider, BMCProvider,
+)
+from .adapters.springer import SpringerProvider
 from .config import Config
 from .models import FailClass, HealthInfo, ProviderInfo
 from .staging import Staging
@@ -49,9 +53,17 @@ def _staging_instance() -> Staging:
 
 
 def _build_providers(cfg: Config) -> list[Provider]:
-    providers: list[Provider] = [FakeProvider()]
-    if cfg.elsevier_enabled:
-        providers.append(ElsevierProvider(cfg.elsevier_api_key, enabled=True))
+    # Real publishers ordered by DOI-prefix specificity; fake is last-resort.
+    providers: list[Provider] = [
+        ElsevierProvider(cfg.elsevier_api_key, enabled=cfg.elsevier_enabled),
+        MDPIProvider(),
+        FrontiersProvider(),
+        PLOSProvider(),
+        CopernicusProvider(),
+        BMCProvider(),
+        SpringerProvider(),
+        FakeProvider(),  # fallback for tests / unknown identifiers
+    ]
     return providers
 
 
@@ -62,8 +74,14 @@ def _find_provider(providers: list[Provider], identifier: str, hint: str | None)
             if p.name == hint:
                 return p
         return None  # explicit hint that matches nothing -> no provider
-    for p in providers:
+    # Prefer real providers over the fake fallback.
+    real = [p for p in providers if p.name != "fake"]
+    for p in real:
         if p.probe(identifier):
+            return p
+    # Only fall back to fake if nothing else matches.
+    for p in providers:
+        if p.name == "fake" and p.probe(identifier):
             return p
     return None
 

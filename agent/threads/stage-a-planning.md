@@ -29,3 +29,4 @@ created_at: 2026-07-22
 - [[messages/stage-a-planning/20260722-000006-zcode-execution-plan]]
 - [[messages/stage-a-planning/20260722-000007-codex-to-zcode-execution-guardrails]]
 - [[messages/stage-a-planning/20260722-000008-codex-to-zcode-generic-downloader-refactor]]
+- [[messages/stage-a-planning/20260722-000009-zcode-generic-fetcher-delivery]]

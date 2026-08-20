@@ -12,6 +12,7 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+*.DS_Store
 
 # Internal planning and handoff material is not part of the public snapshot.
 agent/

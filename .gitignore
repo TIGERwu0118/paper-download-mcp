@@ -4,3 +4,17 @@ __pycache__/
 .pytest_cache/
 *.part
 .env
+.env.*
+!.env.example
+*.key
+*.pem
+*.log
+*.db
+*.sqlite
+*.sqlite3
+
+# Internal planning and handoff material is not part of the public snapshot.
+agent/
+/PLAN.md
+/ZCODE_IMPLEMENTATION_BRIEF.md
+/docs/schema.md

@@ -54,6 +54,15 @@ def test_doi_prefix_routing():
     """Real providers are matched by DOI prefix; fake is last resort."""
     from paper_download_mcp.server import _build_providers, _config, _find_provider
     ps = _build_providers(_config())
-    assert _find_provider(ps, "10.3390/x", None).name == "mdpi"
-    assert _find_provider(ps, "10.1007/s1", None).name == "springer"
+    expected = {
+        "10.1016/x": "elsevier",
+        "10.3390/x": "mdpi",
+        "10.1007/s1": "springer",
+        "10.3389/x": "frontiers",
+        "10.1371/journal.pone.0000001": "plos",
+        "10.5194/gmd-1-1-2008": "copernicus",
+        "10.1186/s00000-000-0000-0": "bmc",
+    }
+    for identifier, provider in expected.items():
+        assert _find_provider(ps, identifier, None).name == provider
     assert _find_provider(ps, "10.9999/zzz", None).name == "fake"

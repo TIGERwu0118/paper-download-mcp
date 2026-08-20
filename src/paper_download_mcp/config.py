@@ -19,7 +19,6 @@ class Config:
     elsevier_key_configured: bool
     # provider availability toggles (default off until owner gates open)
     elsevier_enabled: bool
-    scansci_enabled: bool
 
     @property
     def elsevier_api_key(self) -> str | None:
@@ -55,5 +54,4 @@ class Config:
             elsevier_key_file=key_file,
             elsevier_key_configured=key_configured,
             elsevier_enabled=os.environ.get("PAPER_DOWNLOAD_ELSEVIER_ENABLED", "0") == "1",
-            scansci_enabled=os.environ.get("PAPER_DOWNLOAD_SCANSCI_ENABLED", "0") == "1",
         )
